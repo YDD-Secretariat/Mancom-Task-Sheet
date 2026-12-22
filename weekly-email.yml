@@ -1,0 +1,36 @@
+name: Weekly task email
+
+on:
+  schedule:
+    # 7:13 am in Lagos on Wednesday, Thursday and Friday (GitHub uses UTC)
+    - cron: '13 6 * * 3,4,5'
+  workflow_dispatch: {}   # adds a "Run workflow" button for testing
+
+permissions:
+  contents: write
+
+concurrency: weekly-email
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock playwright-core@1.66.1
+      - run: node email/send.js
+        env:
+          MAILER_KEY: ${{ secrets.MAILER_KEY }}
+      # The small weekly note also stops GitHub from switching the timer off after 60 quiet days.
+      - if: always()
+        run: |
+          if [ -n "$(git status --porcelain email/last-sent.txt)" ]; then
+            git config user.name "Mancom mailer"
+            git config user.email "actions@users.noreply.github.com"
+            git add email/last-sent.txt
+            git commit -m "Weekly task email sent"
+            git push
+          fi
