@@ -52,7 +52,7 @@
     font-size:11.5px; padding:8px 12px; border-radius:9px; cursor:pointer; letter-spacing:.4px; }
   .cellbar button:disabled { opacity:.5; }
   .cellbar button.ghost { background:#fff; border:1.5px solid var(--deep); color:var(--deep); }
-  .btns { display:flex; gap:6px; }
+  .btns { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
   .frame svg { width:100%; height:auto; display:block; }
   @media print { .topbar, .cellbar, #warn { display:none; } body { background:#fff; }
     #grid { display:block; } .cell { box-shadow:none; border:none; page-break-after:always; } }
@@ -79,6 +79,24 @@
   @media (max-width:600px) {
     #upd-modal { max-width:100%; }
   }
+
+  /* ==== One-page picture ==== */
+  #team-overlay { display:none; position:fixed; inset:0; background:rgba(16,33,31,.55); z-index:40;
+    overflow-y:auto; padding:20px; }
+  #team-overlay.open { display:block; }
+  #team-modal { background:#fff; max-width:900px; margin:0 auto; border-radius:18px; overflow:clip; }
+  #team-bar { position:sticky; top:-20px; background:#fff; display:flex; flex-wrap:wrap; gap:10px; align-items:center;
+    padding:14px 18px; border-bottom:1px solid var(--line); }
+  #team-who { font-size:14px; padding:9px 10px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--ink); }
+  #team-close { margin-left:auto; border:none; background:none; font-size:22px; color:var(--sub); cursor:pointer; }
+  #team-note { padding:10px 18px; font-size:12.5px; color:var(--sub); }
+  #team-note.err { color:#B3312D; font-weight:700; }
+  #team-mail { display:none; flex-wrap:wrap; gap:10px; align-items:center; padding:12px 18px; background:#E6F4FB; font-size:13.5px; }
+  #team-mail.open { display:flex; }
+  #mail-text { flex:1 1 260px; line-height:1.45; }
+  #mail-key { font-size:14px; padding:9px 10px; border-radius:10px; border:1px solid var(--line); width:150px; }
+  #team-preview svg { width:100%; height:auto; display:block; }
+  #team-bar button:disabled { opacity:.45; cursor:default; }
 </style>
 </head>
 <body>
@@ -92,11 +110,34 @@
     <button class="tb outline" id="refresh">⟳ Refresh</button>
     <div id="drop">⇪ .xlsx</div>
     <input type="file" id="file" accept=".xlsx">
-    <button class="tb" id="dl-all">All card PNGs</button>
+    <button class="tb" id="team-open">📋 Team page</button>
+    <button class="tb outline" id="dl-all">All card PNGs</button>
     <button class="tb outline" id="dl-passports">All passports</button>
   </div>
   <div id="warn"></div>
   <div id="grid"></div>
+
+  <!-- One-page picture: preview and save -->
+  <div id="team-overlay">
+    <div id="team-modal">
+      <div id="team-bar">
+        <select id="team-who" aria-label="Whose page"></select>
+        <button class="tb" id="team-save">Save PNG</button>
+        <button class="tb outline" id="team-share">Share</button>
+        <button class="tb outline" id="team-all">Save everyone’s pages</button>
+        <button class="tb outline" id="team-email">Email</button>
+        <button id="team-close" aria-label="Close">✕</button>
+      </div>
+      <div id="team-note"></div>
+      <div id="team-mail">
+        <span id="mail-text"></span>
+        <input id="mail-key" type="password" placeholder="Passcode" autocomplete="off" aria-label="Passcode">
+        <button class="tb" id="mail-go">Send now</button>
+        <button class="tb outline" id="mail-cancel">Cancel</button>
+      </div>
+      <div id="team-preview"></div>
+    </div>
+  </div>
 
   <!-- ADDED: Update-status modal (task 1) -->
   <div id="upd-overlay">
@@ -497,6 +538,10 @@
   else global.PassportRenderer = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
+  <script src="programmes-data.js"></script>
+  <script src="ydd-logo.js"></script>
+  <script src="mailer-address.js"></script>
+  <script src="team-page.js"></script>
   <script>/* MANCOM Card Studio — live Google Sheet edition.
    Data source: Apps Script Web App (JSON). Falls back to embedded snapshot + .xlsx drop. */
 (function () {
@@ -793,7 +838,8 @@
       var s = String(t.dueRaw == null ? '' : t.dueRaw).trim();
       var isoM = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
       var dmy = /^(\d{1,2})[-\/ ]([A-Za-z]{3,})[-\/ ](\d{2,4})$/.exec(s);
-      if (isoM) { d = new Date(Date.UTC(+isoM[1], +isoM[2] - 1, +isoM[3])); label = dateLabel(d); }
+      // a full timestamp needs rounding: midnight in Lagos arrives as 23:00 UTC the day before
+      if (isoM) { d = new Date(TeamPage.toTs(s) || Date.UTC(+isoM[1], +isoM[2] - 1, +isoM[3])); label = dateLabel(d); }
       else if (dmy) {
         var mn = -1, ml = dmy[2].toLowerCase();
         for (var mk in MONTHS) if (mk.indexOf(ml) === 0 || ml.indexOf(mk.slice(0, 3)) === 0) { mn = MONTHS[mk]; break; }
@@ -860,6 +906,7 @@
     var reportDate;
     if (m && MONTHS[m[3].toLowerCase()] !== undefined) {
       reportDate = new Date(Date.UTC(+m[4], MONTHS[m[3].toLowerCase()], +m[1]));
+      var meetingTs = +reportDate;   // stays empty if the title has no date, so nothing is emailed by guesswork
     } else {
       var t0 = new Date(); reportDate = new Date(Date.UTC(t0.getFullYear(), t0.getMonth(), t0.getDate()));
     }
@@ -910,12 +957,19 @@
       };
     });
     return {
-      week: week,
+      week: week, meetingTs: meetingTs || null,
       dateStr: reportDate.getUTCDate() + ' ' + MON3[reportDate.getUTCMonth()] + ' ' + reportDate.getUTCFullYear(),
       dateLong: reportDate.getUTCDate() + ' ' + MONFULL[reportDate.getUTCMonth()] + ' ' + reportDate.getUTCFullYear(),
       people: people,
+      nowTasks: nowParsed.tasks.map(pageTask),
+      lastTasks: lastParsed.tasks.map(pageTask),
       unmatched: Object.keys(UNMATCHED)
     };
+  }
+  // every task on the sheet, once, for the one-page picture
+  function pageTask(t) {
+    return { sn: t.sn, action: t.action, section: t.section || '', due: t.due, dueTs: t.dueDate ? +t.dueDate : null,
+      status: t.status, remark: t.remark, people: Object.keys(t.people), sharedAll: t.sharedAll };
   }
 
   /* ================================================================
@@ -1052,6 +1106,128 @@
   document.getElementById('upd-close').onclick = function () { updOverlay.classList.remove('open'); };
   updOverlay.onclick = function (e) { if (e.target === updOverlay) updOverlay.classList.remove('open'); };
 
+  /* ================================================================
+     One-page picture (drawn by team-page.js)
+     ================================================================ */
+  var teamOverlay = document.getElementById('team-overlay');
+  var teamWho = document.getElementById('team-who');
+  var teamNote = document.getElementById('team-note');
+  var teamButtons = ['team-save', 'team-share', 'team-all', 'team-email'].map(function (id) { return document.getElementById(id); });
+  var fileLoaded = false, teamModel = null, teamOut = null;
+
+  function pageFor(who) { return who ? TeamPage.renderPerson(teamModel, who) : TeamPage.renderTeam(teamModel); }
+  function pageName(who) {
+    var d = new Date();
+    return (who ? who.replace(/^((bro|sis)\.?\s+)+/i, '') : 'MANCOM TEAM') + ' - ' + d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + '.png';
+  }
+  function drawTeamPage() {
+    var who = teamWho.value;
+    teamModel = TeamPage.buildModel(DATA);
+    teamWho.innerHTML = '';
+    [{ key: '', name: 'Whole team' }].concat(teamModel.people).forEach(function (p) { teamWho.add(new Option(p.name, p.key)); });
+    teamWho.value = who; if (teamWho.selectedIndex < 0) teamWho.value = '';
+    // the built-in snapshot is an old week, so never let it be posted by mistake
+    var ready = SOURCE !== 'snapshot';
+    teamButtons.forEach(function (b) { b.disabled = !ready; });
+    teamNote.className = ready ? '' : 'err';
+    teamNote.textContent = !ready ? 'The live sheet has not loaded, so this is an old week. Press Refresh, or drop in the .xlsx file, before saving.' :
+      'Tasks from the ' + (SOURCE === 'live' ? 'live sheet' : 'file you dropped in') + '. Programmes from ' +
+      (DATA.programmesFrom === 'sheet' ? 'the Programmes tab.' : 'the built-in 2027 list (no Programmes tab received yet).') +
+      (DATA.strategyRows ? '' : ' No Strategy tab was received, so the strategic numbers show 0.');
+    teamOut = pageFor(teamWho.value);
+    document.getElementById('team-preview').innerHTML = teamOut.svg;
+  }
+  function openTeamPage(who) {
+    if (!DATA) return;
+    drawTeamPage(); teamWho.value = who || ''; drawTeamPage();
+    teamOverlay.classList.add('open'); teamOverlay.scrollTop = 0;
+  }
+  function saveTeamPng(who, done) {
+    var o = pageFor(who);
+    svgToPng(o.svg, o.width, o.height, 1.5, function (blob) { download(blob, pageName(who)); if (done) done(); });
+  }
+  document.getElementById('team-open').onclick = function () { openTeamPage(''); };
+  document.getElementById('team-close').onclick = function () { teamOverlay.classList.remove('open'); };
+  teamOverlay.onclick = function (e) { if (e.target === teamOverlay) teamOverlay.classList.remove('open'); };
+  teamWho.onchange = function () { drawTeamPage(); closeMail(); };
+  teamButtons[0].onclick = function () { saveTeamPng(teamWho.value); };
+  // Phones can send the picture straight to WhatsApp; hide the button where that is not supported.
+  if (!navigator.canShare || !navigator.canShare({ files: [new File([''], 'a.png', { type: 'image/png' })] })) teamButtons[1].style.display = 'none';
+  teamButtons[1].onclick = function () {
+    svgToPng(teamOut.svg, teamOut.width, teamOut.height, 1.5, function (blob) {
+      navigator.share({ files: [new File([blob], pageName(teamWho.value), { type: 'image/png' })] }).catch(function () { /* cancelled */ });
+    });
+  };
+  teamButtons[2].onclick = function () {
+    var list = teamModel.people.map(function (p) { return p.key; });
+    (function next() { if (list.length) saveTeamPng(list.shift(), function () { setTimeout(next, 500); }); })();
+  };
+
+  /* -------- email each person their own page (sent by email/Mailer.gs) -------- */
+  var mailBox = document.getElementById('team-mail'), mailText = document.getElementById('mail-text');
+  var mailKey = document.getElementById('mail-key'), mailGo = document.getElementById('mail-go');
+  function closeMail() { mailBox.classList.remove('open'); }
+  function pngBase64(who) {
+    return new Promise(function (done) {
+      var o = TeamPage.renderPerson(teamModel, who);
+      svgToPng(o.svg, o.width, o.height, 1.5, function (blob) {
+        var r = new FileReader();
+        r.onload = function () { done(String(r.result).split(',')[1]); };
+        r.readAsDataURL(blob);
+      });
+    });
+  }
+  function emailPerson(who, key, again) {
+    return pngBase64(who).then(function (img) {
+      // no content type on purpose: Google Apps Script only accepts "simple" requests from another site
+      return fetch(window.MAILER_ADDRESS, { method: 'POST', body: JSON.stringify({ key: key, name: who, again: !!again,
+        meeting: new Date(DATA.meetingTs).toISOString().slice(0, 10), meetingText: DATA.dateLong, week: DATA.week, image: img }) });
+    }).then(function (r) { return r.json(); }).catch(function (e) { return { ok: false, error: 'No reply from the mailer (' + e.message + ')' }; });
+  }
+  async function emailAll(key, progress) {
+    var names = teamModel.people.map(function (p) { return p.key; }), out = [];
+    for (var i = 0; i < names.length; i++) {
+      if (progress) progress(i + 1, names.length);
+      var r = await emailPerson(names[i], key, false);
+      r.name = teamModel.people[i].name; out.push(r);
+      if (r.error === 'Wrong passcode') break;
+    }
+    return out;
+  }
+  document.getElementById('team-email').onclick = function () {
+    var one = teamWho.value, ready = window.MAILER_ADDRESS && DATA.meetingTs;
+    mailText.textContent = !window.MAILER_ADDRESS ? 'Email is not set up yet. The steps are in the README.' :
+      !DATA.meetingTs ? 'The title of the Now tab has no meeting date, so nothing can be sent.' :
+      one ? 'Send this page to ' + teamWho.selectedOptions[0].text + ' only, even if it was sent before?' :
+      'Send all ' + teamModel.people.length + ' members their own page for the ' + DATA.dateLong + ' meeting? Anyone who already got it is skipped.';
+    mailKey.style.display = mailGo.style.display = ready ? '' : 'none';
+    mailBox.classList.add('open');
+  };
+  document.getElementById('mail-cancel').onclick = closeMail;
+  mailGo.onclick = async function () {
+    var one = teamWho.value, key = mailKey.value.trim();
+    if (!key) { mailText.textContent = 'Type the passcode first.'; return; }
+    mailGo.disabled = teamWho.disabled = true;
+    var res;
+    if (one) { mailText.textContent = 'Sending…'; res = [await emailPerson(one, key, true)]; res[0].name = teamWho.selectedOptions[0].text; }
+    else res = await emailAll(key, function (i, n) { mailText.textContent = 'Sending ' + i + ' of ' + n + '…'; });
+    var sent = res.filter(function (r) { return r.ok && !r.skipped; }).length, skipped = res.filter(function (r) { return r.skipped; }).length;
+    var bad = res.filter(function (r) { return !r.ok; });
+    mailText.textContent = 'Sent ' + sent + '.' + (skipped ? ' Already sent before: ' + skipped + '.' : '') +
+      (res.some(function (r) { return r.practice; }) ? ' Practice mode is on, so they went only to the mailer\u2019s owner.' : '') +
+      (bad.length ? ' Not sent: ' + bad.map(function (r) { return r.name + ' (' + r.error + ')'; }).join('; ') + '.' : '');
+    mailGo.disabled = teamWho.disabled = false;
+  };
+  // used by email/send.js, the Wednesday to Friday check
+  window.weeklyEmail = {
+    state: function () {
+      var age = DATA && DATA.meetingTs ? Math.round((TeamPage.todayTs() - DATA.meetingTs) / 86400000) : null;
+      return { live: SOURCE === 'live', meeting: age == null ? '' : new Date(DATA.meetingTs).toISOString().slice(0, 10),
+        fresh: age != null && age >= 0 && age <= 7 };   // the meeting was within the last seven days
+    },
+    sendAll: function (key) { teamModel = TeamPage.buildModel(DATA); return emailAll(key); }
+  };
+
   function render() {
     if (!DATA) return;
     grid.innerHTML = '';
@@ -1097,6 +1273,12 @@
       ubtn.style.color = p.theme.deep; ubtn.style.borderColor = p.theme.deep;
       ubtn.title = 'Update this person\u2019s task statuses';
       ubtn.onclick = function () { openUpdateModal(p); };
+      var obtn = document.createElement('button');
+      obtn.className = 'ghost'; obtn.textContent = 'One page';
+      obtn.style.color = p.theme.deep; obtn.style.borderColor = p.theme.deep;
+      obtn.title = 'Top tasks, progress and what is coming up, on one page';
+      obtn.onclick = function () { openTeamPage(p.name); };
+      btns.appendChild(obtn);
       btns.appendChild(ubtn);
       btns.appendChild(btn); btns.appendChild(pbtn); btns.appendChild(dbtn);
       bar.appendChild(label); bar.appendChild(btns);
@@ -1114,9 +1296,13 @@
     } else { warn.style.display = 'none'; }
   }
 
-  function applyData(d, source) {
+  function applyData(d, source, strategyRows, programmeRows) {
+    d.strategyRows = strategyRows || null;
+    d.programmesFrom = programmeRows && programmeRows.length ? 'sheet' : 'builtin';
+    d.programmeRows = d.programmesFrom === 'sheet' ? programmeRows : window.PROGRAMMES_2027;
     DATA = d; SOURCE = source;
     render();
+    if (teamOverlay.classList.contains('open')) drawTeamPage();
     var tag = source === 'live' ? 'LIVE' : (source === 'file' ? 'FILE' : 'SNAPSHOT');
     liveEl.textContent = tag;
     liveEl.className = 'pill ' + (source === 'live' ? 'ok' : 'warnpill');
@@ -1128,7 +1314,7 @@
     fetchLive(function (res) {
       try {
         if (!res || res.ok === false) throw new Error(res && res.error ? res.error : 'Bad response');
-        applyData(buildData(res.now, res.last, res.members), 'live');
+        applyData(buildData(res.now, res.last, res.members), 'live', res.strategy, res.programmes);
       } catch (e) { setStatus('⚠ ' + e.message, 'err'); }
     }, function (err) {
       if (!DATA) {
@@ -1239,7 +1425,9 @@
       if (!nowName || wb.sheetNames.indexOf('Last') < 0)
         throw new Error('Workbook needs a "Now" (or Sheet7) and a "Last" sheet. Found: ' + wb.sheetNames.join(', '));
       var members = wb.sheetNames.indexOf('Members') >= 0 ? await wb.rows('Members') : null;
-      applyData(buildData(await wb.rows(nowName), await wb.rows('Last'), members), 'file');
+      fileLoaded = true;   // keep the file on screen; ⟳ Refresh goes back to the live sheet
+      applyData(buildData(await wb.rows(nowName), await wb.rows('Last'), members), 'file',
+        await wb.rows('Strategy'), await wb.rows('Programmes'));
     } catch (e) { setStatus('⚠ ' + e.message, 'err'); }
   }
 
@@ -1264,7 +1452,7 @@
       });
     })();
   };
-  document.getElementById('refresh').onclick = function () { loadLive(false); };
+  document.getElementById('refresh').onclick = function () { fileLoaded = false; loadLive(false); };
 
   var drop = document.getElementById('drop'), input = document.getElementById('file');
   drop.onclick = function () { input.click(); };
@@ -1283,7 +1471,7 @@
   }
   loadLive(!!SNAP);
   if (CONFIG.REFRESH_MINUTES > 0) {
-    setInterval(function () { loadLive(true); }, CONFIG.REFRESH_MINUTES * 60000);
+    setInterval(function () { if (!fileLoaded) loadLive(true); }, CONFIG.REFRESH_MINUTES * 60000);
   }
 
   window.__pipeline = { buildData: buildData, parseSheetRows: parseSheetRows, THEMES: THEMES, CONFIG: CONFIG };
